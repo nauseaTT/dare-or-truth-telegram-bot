@@ -1,0 +1,9 @@
+services:
+  bot:
+    build: .
+    container_name: dare-truth-bot
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      # نگهداری دائمی دیتابیس در خارج از کانتینر
+      - ./bot/data:/app/bot/data

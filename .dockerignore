@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+*.log
+logs/
+tmp/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.db
+*.db-shm
+*.db-wal
+*.db.backup.*
+.vscode/
+.idea/
+README.md
