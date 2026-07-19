@@ -29,13 +29,18 @@ from ..states.states import AdminStates
 from ..keyboards.admin import (
     admin_panel_kb, admin_settings_kb, manage_user_kb, pending_question_kb,
     join_settings_kb, price_settings_kb, add_question_type_kb, add_question_cat_kb,
+    welcome_menu_kb, welcome_type_kb,
 )
-from ..keyboards.ui import ikb, ib, PRIMARY
-from ..config import ADMIN_IDS, COIN_PACKAGES
+from ..keyboards.ui import ikb, ib, PRIMARY, SUCCESS, DANGER
+from ..config import ADMIN_IDS, COIN_PACKAGES, DEFAULT_SETTINGS
 from ..utils.helpers import (
     to_persian_digits, safe_edit_text, safe_answer_cb, fire_and_forget,
 )
 from ..utils.join_check import is_force_join_enabled
+from ..utils.welcome import (
+    send_welcome, extract_media, parse_welcome_buttons,
+    TYPE_LABELS, MEDIA_TYPES, CAPTIONABLE,
+)
 
 router = Router()
 
@@ -460,28 +465,251 @@ async def admin_settings(call: CallbackQuery):
     await safe_edit_text(call, text, reply_markup=admin_settings_kb())
 
 
-@router.callback_query(F.data == "admin:set_welcome")
-async def admin_set_welcome_start(call: CallbackQuery, state: FSMContext):
+# ============================================================
+#           مدیریت پیام خوش‌آمد (چندرسانه‌ای + کاستوم)
+# ============================================================
+async def _welcome_menu_text() -> str:
+    """متن نمایشی وضعیت فعلی پیام خوش‌آمد."""
+    wtype = (await get_setting("welcome_type", "text")).strip().lower()
+    if wtype not in MEDIA_TYPES:
+        wtype = "text"
+    media_id = (await get_setting("welcome_media_id", "")).strip()
+    caption = (await get_setting("welcome_caption", "")).strip()
+    legacy = (await get_setting("welcome_text", "")).strip()
+    buttons = (await get_setting("welcome_buttons", "")).strip()
+    show_menu = (await get_setting("welcome_show_menu", "1")).strip() != "0"
+
+    body = caption or legacy
+    body_preview = (body[:50] + "…") if len(body) > 50 else (body or "پیش‌فرض")
+    n_buttons = len([l for l in buttons.splitlines() if "|" in l]) if buttons else 0
+    media_state = "✅ تنظیم‌شده" if (wtype != "text" and media_id) else "—"
+
+    return (
+        "💌 <b>مدیریت پیام خوش‌آمد</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🎨 نوع پیام: <b>{TYPE_LABELS.get(wtype, wtype)}</b>\n"
+        f"📁 رسانه: {media_state}\n"
+        f"✍️ متن/کپشن: <i>{body_preview}</i>\n"
+        f"🔘 دکمه‌های دلخواه: <b>{to_persian_digits(n_buttons)}</b> دکمه\n"
+        f"📋 نمایش منوی اصلی: {'🟢 بله' if show_menu else '🔴 خیر'}\n\n"
+        "برای هر بخش از دکمه‌های زیر استفاده کنید 👇"
+    )
+
+
+@router.callback_query(F.data == "admin:welcome_menu")
+async def admin_welcome_menu(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return
+    await state.clear()
+    show_menu = (await get_setting("welcome_show_menu", "1")).strip() != "0"
+    await safe_answer_cb(call)
+    await safe_edit_text(call, await _welcome_menu_text(), reply_markup=welcome_menu_kb(show_menu))
+
+
+# ---------- انتخاب نوع پیام ----------
+@router.callback_query(F.data == "admin:welcome_type")
+async def admin_welcome_type(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return
+    await safe_answer_cb(call)
+    await safe_edit_text(
+        call,
+        "🎨 <b>نوع پیام خوش‌آمد را انتخاب کنید:</b>\n\n"
+        "پس از انتخاب یک نوع رسانه‌ای، ربات از شما می‌خواهد فایل نمونه را بفرستید.",
+        reply_markup=welcome_type_kb(),
+    )
+
+
+@router.callback_query(F.data.startswith("admin:wtype:"))
+async def admin_welcome_set_type(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return
+    wtype = call.data.split(":", 2)[2]
+    if wtype not in MEDIA_TYPES:
+        await safe_answer_cb(call, "نوع نامعتبر!", show_alert=True)
+        return
+
+    if wtype == "text":
+        # نوع متنی: رسانه پاک می‌شود و مستقیم ذخیره
+        await set_setting("welcome_type", "text")
+        await set_setting("welcome_media_id", "")
+        await safe_answer_cb(call, "✅ نوع پیام روی «متن» تنظیم شد.")
+        show_menu = (await get_setting("welcome_show_menu", "1")).strip() != "0"
+        await safe_edit_text(call, await _welcome_menu_text(), reply_markup=welcome_menu_kb(show_menu))
+        return
+
+    # انواع رسانه‌ای: منتظر دریافت فایل می‌مانیم
+    await state.update_data(pending_wtype=wtype)
+    await state.set_state(AdminStates.set_welcome_media)
+    label = TYPE_LABELS.get(wtype, wtype)
+    await safe_answer_cb(call)
+    await call.message.answer(
+        f"📤 لطفاً یک <b>{label}</b> بفرستید تا به‌عنوان پیام خوش‌آمد ذخیره شود.\n\n"
+        "<i>همان فایلی که اینجا می‌فرستید، عیناً به کاربران نمایش داده می‌شود.</i>"
+    )
+
+
+@router.message(AdminStates.set_welcome_media)
+async def admin_welcome_media_save(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    data = await state.get_data()
+    expected = data.get("pending_wtype", "")
+    extracted = extract_media(message)
+    if extracted is None:
+        await message.answer("⚠️ پیام ارسالی رسانه ندارد. لطفاً یک فایل معتبر بفرستید.")
+        return
+    got_type, file_id = extracted
+    # اگر ادمین نوع دیگری فرستاد، همان نوع واقعی فایل را می‌پذیریم (انعطاف‌پذیر)
+    final_type = got_type
+    await set_setting("welcome_type", final_type)
+    await set_setting("welcome_media_id", file_id)
+    # اگر کپشنی همراه فایل بود، آن را هم به‌عنوان کپشن ذخیره کن
+    if message.caption:
+        await set_setting("welcome_caption", message.caption)
+    await state.clear()
+    note = ""
+    if expected and expected != got_type:
+        note = f"\n<i>(نوع فایل ارسالی «{TYPE_LABELS.get(got_type, got_type)}» تشخیص داده شد.)</i>"
+    await message.answer(
+        f"✅ رسانهٔ خوش‌آمد از نوع <b>{TYPE_LABELS.get(final_type, final_type)}</b> ذخیره شد.{note}",
+        reply_markup=ikb([
+            [ib("👁 پیش‌نمایش", "admin:welcome_preview", SUCCESS)],
+            [ib("🔙 بازگشت", "admin:welcome_menu", PRIMARY)],
+        ]),
+    )
+
+
+# ---------- ویرایش متن/کپشن ----------
+@router.callback_query(F.data == "admin:set_welcome_caption")
+async def admin_set_welcome_caption_start(call: CallbackQuery, state: FSMContext):
     if not is_admin(call.from_user.id):
         return
     await call.message.answer(
-        "✍️ متن خوش‌آمدگویی جدید را بفرستید.\n"
-        "<i>می‌توانید از {name} برای نام کاربر استفاده کنید.</i>"
+        "✍️ <b>متن/کپشن پیام خوش‌آمد را بفرستید.</b>\n\n"
+        "• برای درج نام کاربر از <code>{name}</code> استفاده کنید.\n"
+        "• برای پاک کردن و بازگشت به متن پیش‌فرض، کلمهٔ <b>حذف</b> را بفرستید.\n"
+        "• برای انواع ویس/ویدیو-نوت/استیکر این متن به‌صورت پیام جدا ارسال می‌شود."
     )
-    await state.set_state(AdminStates.set_welcome)
+    await state.set_state(AdminStates.set_welcome_caption)
     await call.answer()
 
 
-@router.message(AdminStates.set_welcome)
-async def admin_set_welcome_save(message: Message, state: FSMContext):
+@router.message(AdminStates.set_welcome_caption)
+async def admin_set_welcome_caption_save(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
-    await set_setting("welcome_text", message.text)
+    val = (message.text or "").strip()
+    if val in ("حذف", "خالی", "-"):
+        await set_setting("welcome_caption", "")
+        await set_setting("welcome_text", "")
+        msg = "✅ متن پاک شد؛ متن پیش‌فرض استفاده خواهد شد."
+    else:
+        await set_setting("welcome_caption", message.text)
+        # همگام‌سازی با کلید قدیمی برای سازگاری
+        await set_setting("welcome_text", message.text)
+        msg = "✅ متن/کپشن پیام خوش‌آمد ذخیره شد."
     await state.clear()
     await message.answer(
-        "✅ متن خوش‌آمدگویی ذخیره شد.",
-        reply_markup=ikb([[ib("🔙 بازگشت به پنل", "admin:back", PRIMARY)]]),
+        msg,
+        reply_markup=ikb([
+            [ib("👁 پیش‌نمایش", "admin:welcome_preview", SUCCESS)],
+            [ib("🔙 بازگشت", "admin:welcome_menu", PRIMARY)],
+        ]),
     )
+
+
+# ---------- دکمه‌های شیشه‌ای دلخواه ----------
+@router.callback_query(F.data == "admin:set_welcome_buttons")
+async def admin_set_welcome_buttons_start(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return
+    current = (await get_setting("welcome_buttons", "")).strip()
+    await call.message.answer(
+        "🔘 <b>دکمه‌های شیشه‌ای دلخواه</b>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "هر خط یک ردیف دکمه است. قالب هر دکمه:\n"
+        "<code>عنوان | لینک</code>\n\n"
+        "برای دو دکمه در یک ردیف از <code>&&</code> استفاده کنید:\n"
+        "<code>کانال | https://t.me/xxx && سایت | https://site.com</code>\n\n"
+        "لینک می‌تواند http(s)، t.me یا <code>@username</code> باشد.\n"
+        "برای حذف همهٔ دکمه‌ها کلمهٔ <b>حذف</b> را بفرستید.\n\n"
+        f"🔗 مقدار فعلی:\n<code>{current or 'خالی'}</code>"
+    )
+    await state.set_state(AdminStates.set_welcome_buttons)
+    await call.answer()
+
+
+@router.message(AdminStates.set_welcome_buttons)
+async def admin_set_welcome_buttons_save(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    val = (message.text or "").strip()
+    if val in ("حذف", "خالی", "-"):
+        await set_setting("welcome_buttons", "")
+        await state.clear()
+        await message.answer(
+            "✅ همهٔ دکمه‌های دلخواه حذف شدند.",
+            reply_markup=ikb([[ib("🔙 بازگشت", "admin:welcome_menu", PRIMARY)]]),
+        )
+        return
+    # اعتبارسنجی: حداقل یک دکمهٔ معتبر ساخته شود
+    kb = parse_welcome_buttons(val)
+    if kb is None:
+        await message.answer(
+            "⚠️ هیچ دکمهٔ معتبری یافت نشد. قالب درست: <code>عنوان | لینک</code>"
+        )
+        return
+    await set_setting("welcome_buttons", val)
+    await state.clear()
+    n = sum(len(r) for r in kb.inline_keyboard)
+    await message.answer(
+        f"✅ {to_persian_digits(n)} دکمه ذخیره شد.",
+        reply_markup=ikb([
+            [ib("👁 پیش‌نمایش", "admin:welcome_preview", SUCCESS)],
+            [ib("🔙 بازگشت", "admin:welcome_menu", PRIMARY)],
+        ]),
+    )
+
+
+# ---------- روشن/خاموش کردن منوی اصلی ----------
+@router.callback_query(F.data == "admin:toggle_welcome_menu")
+async def admin_toggle_welcome_menu(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return
+    current = (await get_setting("welcome_show_menu", "1")).strip() != "0"
+    new_val = "0" if current else "1"
+    await set_setting("welcome_show_menu", new_val)
+    await safe_answer_cb(call, "✅ به‌روزرسانی شد.")
+    await safe_edit_text(
+        call, await _welcome_menu_text(), reply_markup=welcome_menu_kb(new_val == "1")
+    )
+
+
+# ---------- پیش‌نمایش ----------
+@router.callback_query(F.data == "admin:welcome_preview")
+async def admin_welcome_preview(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return
+    await safe_answer_cb(call, "👁 پیش‌نمایش ارسال شد.")
+    name = call.from_user.first_name or "کاربر"
+    await call.message.answer("👇 <b>پیش‌نمایش پیام خوش‌آمد کاربران:</b>")
+    try:
+        await send_welcome(call.message, name)
+    except Exception as exc:
+        await call.message.answer(f"⚠️ خطا در پیش‌نمایش: <code>{exc}</code>")
+
+
+# ---------- بازگردانی به پیش‌فرض ----------
+@router.callback_query(F.data == "admin:welcome_reset")
+async def admin_welcome_reset(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return
+    for key in ("welcome_type", "welcome_media_id", "welcome_caption",
+                "welcome_text", "welcome_buttons", "welcome_show_menu"):
+        await set_setting(key, DEFAULT_SETTINGS.get(key, ""))
+    await safe_answer_cb(call, "♻️ به حالت پیش‌فرض بازگشت.")
+    await safe_edit_text(call, await _welcome_menu_text(), reply_markup=welcome_menu_kb(True))
 
 
 @router.callback_query(F.data == "admin:set_support")

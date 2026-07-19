@@ -60,6 +60,40 @@ async def main():
     assert (await db.get_setting("star_shop_url","")) == "https://example.com/"
     print("✅ تست ۳: ویرایش لینک استارز کار می‌کند")
 
+    # ---- تست ۵: کلیدهای پیش‌فرض پیام خوش‌آمد چندرسانه‌ای ----
+    assert (await db.get_setting("welcome_type", "")) == "text", "welcome_type default FAILED"
+    assert (await db.get_setting("welcome_show_menu", "")) == "1", "welcome_show_menu default FAILED"
+    assert (await db.get_setting("welcome_media_id", "x")) == "", "welcome_media_id default FAILED"
+    print("✅ تست ۵: کلیدهای پیش‌فرض پیام خوش‌آمد درست مقداردهی شدند")
+
+    # ---- تست ۶: پارس دکمه‌های شیشه‌ای دلخواه ----
+    from bot.utils.welcome import parse_welcome_buttons, MEDIA_TYPES, TYPE_LABELS
+    kb = parse_welcome_buttons("کانال | https://t.me/durov && سایت | site.com\nپشتیبانی | @Support")
+    assert kb is not None, "parse buttons returned None"
+    assert len(kb.inline_keyboard) == 2, f"expected 2 rows, got {len(kb.inline_keyboard)}"
+    assert len(kb.inline_keyboard[0]) == 2, "first row should have 2 buttons"
+    # ورودی نامعتبر باید None بدهد
+    assert parse_welcome_buttons("بدون لینک") is None
+    assert parse_welcome_buttons("") is None
+    # @username باید به لینک t.me تبدیل شود
+    assert kb.inline_keyboard[1][0].url == "https://t.me/Support"
+    print("✅ تست ۶: پارس دکمه‌های شیشه‌ای دلخواه درست کار می‌کند")
+
+    # ---- تست ۷: ماندگاری داده پس از init مجدد (بدون از دست دادن داده) ----
+    await db.set_setting("welcome_type", "photo")
+    await db.set_setting("welcome_media_id", "FAKE_FILE_ID")
+    # شبیه‌سازی همان کاری که init_db هنگام آپدیت انجام می‌دهد:
+    # مقداردهی اولیه با INSERT OR IGNORE نباید مقادیر موجود را بازنویسی کند.
+    conn = await db.get_db()
+    for key, value in cfg.DEFAULT_SETTINGS.items():
+        await conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, value)
+        )
+    await conn.commit()
+    assert (await db.get_setting("welcome_type", "")) == "photo", "re-init OVERWROTE welcome_type!"
+    assert (await db.get_setting("welcome_media_id", "")) == "FAKE_FILE_ID", "re-init OVERWROTE media_id!"
+    print("✅ تست ۷: مقداردهی اولیهٔ مجدد داده‌های موجود را حفظ کرد (آپدیت امن)")
+
     print("\n🎉 همهٔ تست‌های منطقی موفق بودند.")
 
 async def _run():
