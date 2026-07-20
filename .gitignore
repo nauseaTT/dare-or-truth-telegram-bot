@@ -33,6 +33,8 @@ tmp/
 *.bak
 *.swp
 *~
+*.lock
+nohup.out
 
 # ---- Python ----
 __pycache__/
