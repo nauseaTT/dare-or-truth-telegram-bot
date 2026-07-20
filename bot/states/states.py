@@ -51,8 +51,11 @@ class AdminStates(StatesGroup):
     set_price = State()         # تنظیم قیمت
     manage_user_id = State()    # دریافت آیدی کاربر برای مدیریت
     change_coins = State()      # تغییر سکه کاربر
-    set_welcome = State()       # ویرایش متن خوش‌آمدگویی
-    set_support = State()       # ویرایش یوزرنیم پشتیبانی
+    set_welcome = State()       # ویرایش متن خوش‌آمدگویی (سازگاری قدیمی)
+    set_welcome_media = State() # دریافت رسانهٔ خوش‌آمد (عکس/ویدیو/ویس/...)
+    set_welcome_caption = State()  # ویرایش کپشن/متن پیام خوش‌آمد
+    set_welcome_buttons = State()  # ویرایش دکمه‌های شیشه‌ای دلخواه
+    set_support = State()        # ویرایش یوزرنیم پشتیبانی
     set_daily = State()         # ویرایش پاداش روزانه
     set_referral = State()      # ویرایش پاداش دعوت
     set_question_reward = State()  # ویرایش پاداش ثبت سوال

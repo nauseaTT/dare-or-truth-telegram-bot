@@ -76,13 +76,52 @@ def price_settings_kb(packages: list[tuple]) -> InlineKeyboardMarkup:
 def admin_settings_kb() -> InlineKeyboardMarkup:
     """زیرمنوی تنظیمات عمومی."""
     return ikb([
-        [ib("✍️ ویرایش متن خوش‌آمد", "admin:set_welcome", PRIMARY)],
+        [ib("💌 مدیریت پیام خوش‌آمد", "admin:welcome_menu", SUCCESS)],
         [ib("☎️ ویرایش یوزرنیم پشتیبانی", "admin:set_support", PRIMARY)],
         [ib("🎁 ویرایش پاداش روزانه", "admin:set_daily", PRIMARY)],
         [ib("💎 ویرایش پاداش دعوت", "admin:set_referral", PRIMARY)],
         [ib("📝 ویرایش پاداش ثبت سوال", "admin:set_qreward", PRIMARY)],
         [ib("🛒 ویرایش لینک تهیهٔ استارز", "admin:set_star_shop", SUCCESS)],
         [ib("🔙 بازگشت به پنل", "admin:back", PRIMARY)],
+    ])
+
+
+def welcome_menu_kb(show_menu: bool) -> InlineKeyboardMarkup:
+    """زیرمنوی مدیریت پیام خوش‌آمد (چندرسانه‌ای + کاستوم)."""
+    menu_toggle = "🔴 مخفی‌کردن منوی اصلی" if show_menu else "🟢 نمایش منوی اصلی"
+    menu_style = DANGER if show_menu else SUCCESS
+    return ikb([
+        [ib("🎨 تغییر نوع/رسانهٔ پیام", "admin:welcome_type", PRIMARY)],
+        [ib("✍️ ویرایش متن/کپشن", "admin:set_welcome_caption", PRIMARY)],
+        [ib("🔘 دکمه‌های شیشه‌ای دلخواه", "admin:set_welcome_buttons", PRIMARY)],
+        [ib(menu_toggle, "admin:toggle_welcome_menu", menu_style)],
+        [ib("👁 پیش‌نمایش پیام خوش‌آمد", "admin:welcome_preview", SUCCESS)],
+        [ib("♻️ بازگردانی به حالت پیش‌فرض", "admin:welcome_reset", DANGER)],
+        [ib("🔙 بازگشت", "admin:settings", PRIMARY)],
+    ])
+
+
+def welcome_type_kb() -> InlineKeyboardMarkup:
+    """انتخاب نوع پیام خوش‌آمد."""
+    return ikb([
+        [ib("📝 فقط متن", "admin:wtype:text", PRIMARY)],
+        [
+            ib("🖼 عکس", "admin:wtype:photo", SUCCESS),
+            ib("🎬 ویدیو", "admin:wtype:video", SUCCESS),
+        ],
+        [
+            ib("🎞 گیف", "admin:wtype:animation", SUCCESS),
+            ib("🎤 ویس", "admin:wtype:voice", SUCCESS),
+        ],
+        [
+            ib("🎵 موسیقی", "admin:wtype:audio", SUCCESS),
+            ib("⭕️ ویدیو-نوت", "admin:wtype:video_note", SUCCESS),
+        ],
+        [
+            ib("🌟 استیکر", "admin:wtype:sticker", SUCCESS),
+            ib("📎 فایل", "admin:wtype:document", SUCCESS),
+        ],
+        [ib("🔙 بازگشت", "admin:welcome_menu", PRIMARY)],
     ])
 
 

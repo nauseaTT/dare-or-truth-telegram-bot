@@ -22,23 +22,14 @@ from ..keyboards.reply import main_menu_kb, gender_kb, remove_kb
 from ..keyboards.inline import join_channels_kb
 from ..utils.join_check import check_user_joined, get_sponsor_channels
 from ..utils.helpers import safe_answer_cb
+from ..utils.welcome import send_welcome, default_welcome as _default_welcome
 from ..config import MIN_AGE, MAX_AGE, BOT_NAME
 
 router = Router()
 
 
-def _default_welcome(name: str) -> str:
-    """متن خوش‌آمد پیش‌فرض و حرفه‌ای."""
-    return (
-        f"🎉 <b>خوش آمدی {name} عزیز!</b>\n\n"
-        f"به ربات <b>«{BOT_NAME}»</b> خوش اومدی 🌹\n\n"
-        "در اینجا می‌تونی:\n"
-        "🎲 با افراد ناشناس به‌صورت امن چت کنی\n"
-        "🚀 با فیلترهای پیشرفته حریف دلخواهت رو پیدا کنی\n"
-        "🎳 بازی جرأت یا حقیقت گروهی راه بندازی\n"
-        "🏆 امتیاز جمع کنی و جزو کاربران برتر بشی\n\n"
-        "👇 از منوی زیر شروع کن:"
-    )
+# متن خوش‌آمد پیش‌فرض حالا در ماژول utils.welcome متمرکز شده و از آنجا import می‌شود
+# (نام _default_welcome برای سازگاری با بقیهٔ کد این فایل حفظ شده است).
 
 
 def _parse_referral(args: str | None, user_id: int):
@@ -101,10 +92,8 @@ async def _show_join_prompt(message: Message):
 
 
 async def _send_welcome_back(message: Message, name: str):
-    """خوش‌آمدگویی به کاربر ثبت‌نام‌شده."""
-    custom = await get_setting("welcome_text", "")
-    text = custom.replace("{name}", name) if custom.strip() else _default_welcome(name)
-    await message.answer(text, reply_markup=main_menu_kb())
+    """خوش‌آمدگویی به کاربر ثبت‌نام‌شده (متن/عکس/ویس/... طبق تنظیمات ادمین)."""
+    await send_welcome(message, name)
 
 
 # ============================================================
@@ -222,8 +211,8 @@ async def reg_age(message: Message, state: FSMContext):
     await add_coins(message.from_user.id, 5)
     await message.answer(
         "✅ <b>ثبت‌نامت با موفقیت تکمیل شد!</b>\n\n"
-        "🎁 برای شروع، <b>۵ سکه</b> هدیه‌ی خوش‌آمدگویی به حسابت اضافه شد!\n\n"
-        + _default_welcome(data["name"]),
-        reply_markup=main_menu_kb(),
+        "🎁 برای شروع، <b>۵ سکه</b> هدیه‌ی خوش‌آمدگویی به حسابت اضافه شد!",
     )
+    # پیام خوش‌آمد اصلی (متن/عکس/ویس/... طبق تنظیمات ادمین)
+    await send_welcome(message, data["name"])
     await state.clear()
