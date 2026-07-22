@@ -30,6 +30,7 @@ from ..database import (
     create_inline_game, get_inline_game, update_inline_game,
     get_game_players, add_game_player, remove_game_player, set_game_player_name,
     get_random_question, add_score, add_game_history, get_user,
+    current_turn_player,
 )
 from ..keyboards.game import (
     lobby_kb, category_choice_kb, question_action_kb, manage_players_kb,
@@ -288,8 +289,9 @@ async def _show_turn(call: CallbackQuery, game_id: str, bot: Bot):
     """نمایش نوبت جاری و منوی انتخاب دسته‌بندی سوال."""
     game = await get_inline_game(game_id)
     players = await get_game_players(game_id)
-    turn = game["turn_index"] % len(players)
-    current = players[turn]
+    current = current_turn_player(players, game["turn_index"])
+    if not current:
+        return
 
     text = (
         "🎮 <b>بازی جرأت یا حقیقت در جریان است</b>\n"
@@ -307,9 +309,8 @@ async def _check_turn_owner(call: CallbackQuery, game_id: str) -> bool:
     if not game or not players:
         await call.answer("❌ بازی یافت نشد.", show_alert=True)
         return False
-    turn = game["turn_index"] % len(players)
-    current = players[turn]
-    if call.from_user.id != current["id"]:
+    current = current_turn_player(players, game["turn_index"])
+    if not current or call.from_user.id != current["id"]:
         await call.answer("⛔️ الان نوبت شما نیست!", show_alert=True)
         return False
     return True
@@ -327,9 +328,8 @@ async def _check_turn_or_creator(call: CallbackQuery, game_id: str) -> bool:
     if not game or not players:
         await call.answer("❌ بازی یافت نشد.", show_alert=True)
         return False
-    turn = game["turn_index"] % len(players)
-    current = players[turn]
-    if call.from_user.id == current["id"] or call.from_user.id == game["owner_id"]:
+    current = current_turn_player(players, game["turn_index"])
+    if current and (call.from_user.id == current["id"] or call.from_user.id == game["owner_id"]):
         return True
     await call.answer(
         "⛔️ فقط صاحب نوبت یا سازندهٔ بازی می‌تواند نوبت را رد کند!",
@@ -370,8 +370,9 @@ async def _render_question(call, game_id, q_type, category, gender, bot):
 
     game = await get_inline_game(game_id)
     players = await get_game_players(game_id)
-    turn = game["turn_index"] % len(players)
-    current = players[turn]
+    current = current_turn_player(players, game["turn_index"])
+    if not current:
+        return
 
     type_fa = "🤫 حقیقت" if q_type == "truth" else "😈 جرأت"
     text = (
@@ -420,8 +421,10 @@ async def done_action(call: CallbackQuery, bot: Bot):
 
     game = await get_inline_game(game_id)
     players = await get_game_players(game_id)
-    turn = game["turn_index"] % len(players)
-    current = players[turn]
+    current = current_turn_player(players, game["turn_index"])
+    if not current:
+        await call.answer("❌ بازی یافت نشد.", show_alert=True)
+        return
 
     if result == "yes":
         await add_score(current["id"], 2)

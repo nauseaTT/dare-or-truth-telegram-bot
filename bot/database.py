@@ -643,9 +643,31 @@ async def get_game_players(game_id: str) -> list[dict]:
     return json.loads(game["players"] or "[]")
 
 
+def current_turn_player(players: list[dict], turn_index: int) -> Optional[dict]:
+    """
+    بازیکنِ صاحب نوبتِ جاری را بر اساس turn_index و لیست فعلی برمی‌گرداند.
+
+    این تابع تنها مرجع محاسبهٔ «صاحب نوبت» است تا نمایشِ نوبت و بررسیِ مالکیتِ
+    نوبت هرگز با هم اختلاف پیدا نکنند (منشأ باگِ «نوبتت نیست» با وجود نوبت بودن).
+    اگر بازیکنی وجود نداشته باشد None برمی‌گرداند.
+    """
+    if not players:
+        return None
+    return players[turn_index % len(players)]
+
+
 async def add_game_player(game_id: str, user_id: int, name: str) -> bool:
-    """افزودن بازیکن به بازی. اگر قبلاً اضافه شده باشد False برمی‌گرداند."""
-    players = await get_game_players(game_id)
+    """
+    افزودن بازیکن به بازی. اگر قبلاً اضافه شده باشد False برمی‌گرداند.
+
+    بازیکن جدید همیشه به انتهای لیست اضافه می‌شود؛ چون index جدید (len(players))
+    برابر یا بزرگ‌تر از موقعیت نوبتِ جاری است، صاحب نوبتِ فعلی تغییر نمی‌کند و
+    نیازی به دست‌کاری turn_index نیست.
+    """
+    game = await get_inline_game(game_id)
+    if not game:
+        return False
+    players = json.loads(game["players"] or "[]")
     if any(p["id"] == user_id for p in players):
         return False
     players.append({"id": user_id, "name": name})
@@ -671,16 +693,25 @@ async def remove_game_player(game_id: str, user_id: int) -> bool:
     if idx == -1:
         return False
 
+    # شناسهٔ صاحبِ نوبتِ فعلی را «قبل» از حذف نگه می‌داریم تا بتوانیم پس از حذف
+    # دقیقاً روی همان بازیکن بمانیم (ردیابی نوبت با شناسه، نه با موقعیت شکنندهٔ index).
+    prev_current = players[game["turn_index"] % len(players)]
+    prev_current_id = prev_current["id"]
+
     players.pop(idx)
 
-    # تنظیم اندیس نوبت برای جلوگیری از پرش ناخواسته‌ی نوبت‌ها
-    new_turn = game["turn_index"]
     if players:
-        cur_pos = game["turn_index"] % (len(players) + 1)
-        if idx < cur_pos:
-            new_turn = game["turn_index"] - 1
-        if new_turn < 0:
-            new_turn = 0
+        if prev_current_id == user_id:
+            # صاحبِ نوبت حذف شد؛ نوبت به بازیکنی می‌رسد که اکنون در همان موقعیت است
+            # (اگر آخرین بازیکن بود، به ابتدای لیست برمی‌گردیم).
+            new_turn = idx % len(players)
+        else:
+            # روی همان صاحب نوبتِ قبلی می‌مانیم؛ اندیس جدیدش را پیدا می‌کنیم.
+            new_turn = next(
+                (i for i, p in enumerate(players) if p["id"] == prev_current_id), 0
+            )
+    else:
+        new_turn = 0
 
     await update_inline_game(
         game_id,
